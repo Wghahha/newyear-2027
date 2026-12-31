@@ -1068,88 +1068,96 @@ let live=false,paused=false,zeroTime=0,frozen=0,hideTimer,msgTimer,last=-1,liveS
 // Source 01:34.990 is sample zero of the embedded excerpt.
 // The piano at 01:50.990 is exactly +16.000 s. Live playback enters at +6.000 s.
 const HIT=16, LEAD=10, musicButton=$('sound'),gate=$('listen');
-let ctx=null,track=null,voice=null,master=null,muted=false,broken=false,loaded=false;
-let startAt=null,scheduled=false,started=false,requested=false;
-function outputClock(){
- if(ctx.getOutputTimestamp&&ctx.state==='running'){
- let stamp=ctx.getOutputTimestamp();
- if(stamp.performanceTime>0&&stamp.contextTime>0){
- let estimated=stamp.contextTime+(performance.now()-stamp.performanceTime)/1000;
- if(abs(estimated-ctx.currentTime)<.5)return estimated
- }}
- return ctx.currentTime-(ctx.outputLatency||0)-(ctx.baseLatency||0)
-}
+// 配乐改用 <audio> 流式播放：边下边播，慢网也能很快出声；画面时间轴不等音频，音频每次开始/恢复时对齐到画面当前进度
+let bgm=null,bgmReady=false,audioLive=false,slowTimer=0,unlocked=false,muted=false,broken=false,loaded=false;
+let scheduled=false,started=false,requested=false;
+function audioDur(){return bgm&&isFinite(bgm.duration)&&bgm.duration>0?bgm.duration:0}
 function clearVoice(){
- if(voice){try{voice.stop()}catch{}voice.disconnect();voice=null}
- startAt=null;scheduled=false
+ if(bgm){try{bgm.pause()}catch{}}
+ audioLive=false;scheduled=false
 }
-function playAt(when,offset){
- clearVoice();
- if(!track||!ctx||ctx.state!=='running'||offset>=track.duration)return;
- voice=ctx.createBufferSource();voice.buffer=track;voice.connect(master);
- startAt=when-offset;voice.start(when,offset);scheduled=true
+function startAudioAt(offset){
+ if(broken||!bgm)return;
+ const d=audioDur();
+ if(d&&(offset<0||offset>=d-.3))return; // 已超出曲长就不放了
+ try{if(abs(bgm.currentTime-offset)>.2)bgm.currentTime=offset}catch{}
+ const p=bgm.play();if(p&&p.catch)p.catch(()=>{}) // 未解锁/被拒时静默失败，画面照常
 }
 function queueLive(){
- if(!live||scheduled||!track||ctx.state!=='running')return;
- let remaining=(target-Date.now())/1000;
- if(remaining>LEAD+3)return;
- let beat=outputClock()+remaining;
- let when=max(ctx.currentTime+.035,beat-LEAD);
- playAt(when,HIT+when-beat)
+ if(!live||broken||!bgm||!bgmReady)return;
+ const remain=(target-Date.now())/1000;
+ if(remain>LEAD+.2)return; // 到 0 点前 10 秒才启动
+ if(scheduled&&audioLive)return;
+ const pos=HIT-remain;     // 让配乐 16s 处正好落在午夜 0 点
+ if(pos>=audioDur()-.3)return;
+ scheduled=true;startAudioAt(pos) // 还没出声时每次重试都按当前时间重新定位
 }
 function runFrom(offset){
- frozen=offset;
- zeroTime=performance.now()-1000*offset;
- if(track&&ctx.state==='running'&&offset<track.duration)playAt(ctx.currentTime+.055,offset);
+ frozen=offset;zeroTime=performance.now()-1000*offset;
+ if(!live)startAudioAt(offset) // 用户点按 / 重播时与画面同时开始
+}
+function alignAudio(){
+ if(broken||!bgm||!bgmReady)return;
+ if(live){queueLive();return}
+ if(started&&!paused&&!audioLive)startAudioAt(elapsed()) // 配乐晚到：对齐到画面当前进度再加入
+}
+function onAudioReady(){
+ if(broken)return;
+ if(!bgmReady){bgmReady=true;loaded=true;clearTimeout(slowTimer);updateGate()}
+ alignAudio()
+}
+function onAudioPlaying(){
+ if(broken)return;
+ if(!live&&started&&!paused){ // 缓冲结束真正出声时，把音轨对到画面当前进度（不从头错位）
+  const t=(performance.now()-zeroTime)/1000;
+  if(abs(bgm.currentTime-t)>.2){try{bgm.currentTime=t}catch{}}
+ }
+ audioLive=true
 }
 function updateGate(){
- gate.hidden=broken||muted||ctx?.state==='running'||(live&&requested); // 不再等配乐：音频再慢也不挡画面
+ gate.hidden=broken||muted||requested; // 点过“轻触播放”后不再提示；配乐还没到也不挡画面
  if(!gate.hidden)document.body.classList.add('prompt');
  else document.body.classList.remove('prompt')
 }
 function begin(){
  updateGate();
  if(live){queueLive();return}
- if(started&&startAt===null&&!paused&&ctx?.state==='running'&&track&&elapsed()<track.duration)runFrom(elapsed());
  if(paused||started||!gate.hidden)return;
  started=true;runFrom(frozen);hide()
 }
 function enableSound(){
- if(!ctx||broken)return;
- requested=true;stayAwake();
- if(ctx.state!=='running')ctx.resume().then(begin).catch(()=>{requested=false;updateGate()});
- else begin()
+ if(broken)return;
+ requested=true;updateGate();stayAwake();
+ // 跨年模式常常离 0 点还早：先在这次手势里 play()+pause() 解锁 iOS 的自动播放权限，到点再由 queueLive 启动
+ if(live&&!unlocked&&bgm&&(target-Date.now())/1000>LEAD+.2){unlocked=true;try{const p=bgm.play();if(p&&p.catch)p.catch(()=>{});bgm.pause()}catch{}}
+ else if(bgm)unlocked=true;
+ begin()
 }
 function silentFallback(){
- broken=true;loaded=true;musicButton.hidden=true;gate.hidden=true;
- if(started){zeroTime=performance.now()-1000*elapsed();clearVoice()}
- begin();message(location.protocol==='file:'?'本地文件模式读不到配乐，已静音播放（请用在线链接打开）':'音频解码失败，已切换为静音播放')
+ broken=true;loaded=true;musicButton.hidden=true;gate.hidden=true;clearTimeout(slowTimer);
+ if(bgm){try{bgm.pause()}catch{}}
+ audioLive=false;
+ if(started)zeroTime=performance.now()-1000*elapsed();
+ begin();message(location.protocol==='file:'?'本地文件模式读不到配乐，已静音播放（请用在线链接打开）':'音频加载失败，已切换为静音播放')
 }
-// 配乐异步加载：慢只是晚点加入，不阻塞画面；就绪后由 begin() 对齐到当前进度接入
-async function prepareMusic(){
+function prepareMusic(){
  try{
- const AudioEngine=window.AudioContext||window.webkitAudioContext;
- ctx=new AudioEngine({latencyHint:'interactive',sampleRate:48000});
- master=ctx.createGain();master.gain.value=muted?0:1;master.connect(ctx.destination);
- ctx.addEventListener('statechange',()=>{
- if(ctx.state==='running'){
-   if(live){clearVoice();queueLive()}
-   begin()
- }
- });
- // 配乐外置为 assets/track.mp3：与 HTML 分开下载、可被浏览器缓存，也不拖慢首屏
- const slow=setTimeout(()=>{if(!loaded)message('网络较慢，配乐还在加载，先静音播放…')},8000); // 只提示，不打断加载
- const res=await fetch('assets/track.m4a');
- if(!res.ok)throw Error('音频 HTTP '+res.status);
- track=await ctx.decodeAudioData(await res.arrayBuffer());
- clearTimeout(slow);
- loaded=true;begin()
+  bgm=new Audio();bgm.preload='auto';bgm.muted=muted;
+  bgm.addEventListener('loadedmetadata',onAudioReady);
+  bgm.addEventListener('canplay',onAudioReady);
+  bgm.addEventListener('playing',onAudioPlaying);
+  bgm.addEventListener('waiting',()=>{audioLive=false}); // 缓冲中：画面继续走，恢复时再对齐
+  bgm.addEventListener('pause',()=>{audioLive=false});
+  bgm.addEventListener('ended',()=>{audioLive=false});
+  bgm.addEventListener('error',()=>{if(!broken)silentFallback()});
+  slowTimer=setTimeout(()=>{if(!loaded)message('网络较慢，配乐还在加载，先静音播放…')},8000); // 只提示，不打断加载
+  bgm.src='assets/track.m4a';bgm.load()
  }catch(err){console.warn(err);silentFallback()}
 }
 function soundToggle(){
  if(broken)return;
  muted=!muted;
- if(master)master.gain.setTargetAtTime(muted?0:1,ctx.currentTime,.012);
+ if(bgm)bgm.muted=muted;
  musicButton.setAttribute('aria-pressed',String(!muted));musicButton.title=muted?'开启音乐（M）':'静音（M）';
  musicButton.setAttribute('aria-label',muted?'开启音乐':'静音');
  if(!muted)enableSound();begin();awake()
@@ -1157,7 +1165,8 @@ function soundToggle(){
 function elapsed(){
  if(!live){
  if(paused||!started)return frozen;
- return startAt===null?(performance.now()-zeroTime)/1000:max(frozen,outputClock()-startAt)
+ // 音频在播 → 用音频时钟锁住画面；尚未出声/缓冲/结束 → 用性能时钟接着走
+ return audioLive&&bgm?max(frozen,bgm.currentTime):(performance.now()-zeroTime)/1000
  }
  let t=LEAD+(Date.now()-target)/1000;
  // Only the prologue is condensed for live mode. Each countdown digit lasts one real second.
@@ -1233,7 +1242,7 @@ let pending=0,usedW=innerWidth,usedH=innerHeight;addEventListener('resize',()=>{
  resize();usedW=innerWidth;usedH=innerHeight;draw(elapsed())
 },85)});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){
- if(live){clearVoice();queueLive()}if(started||live)stayAwake();draw(elapsed())
+ if(live){clearVoice();queueLive()}else if(started&&requested&&!paused)alignAudio();if(started||live)stayAwake();draw(elapsed())
 }});
 // 分步启动：每完成一步就还给浏览器一次绘制机会，让启动页文字能刷新，避免手机长时间黑屏
 async function boot(){

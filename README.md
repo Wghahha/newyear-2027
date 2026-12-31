@@ -11,7 +11,7 @@ https://wghahha.github.io/newyear-2027/
 | 文件 | 说明 |
 | --- | --- |
 | `index.html` | 主页面（约 68 KB，含全部代码与样式） |
-| `assets/track.m4a` | 配乐（AAC 64kbps，约 700 KB；与初始化并行异步加载，就绪后自动对齐接入） |
+| `assets/track.m4a` | 配乐（AAC 64kbps，约 700 KB；`<audio>` 流式播放，边下边播，就绪后对齐画面进度） |
 | `assets/author-card.webp` | 作者抖音名片（无损 WebP，约 47 KB） |
 | `assets/author-card.png` | 名片 PNG 兜底（极老浏览器不支持 WebP 时使用） |
 
@@ -37,5 +37,6 @@ python -m http.server 8000
 - 启动页 + 分步初始化：先出画面再在后台完成重计算，避免手机长时间黑屏
 - 画质与原版一致（DPR 上限 2.5、约 238 万像素），数字与文字保持锐利
 - 自研 SVG 路径采样 + 批量 `fill`：笔画与「2027」数字的初始化耗时从约 3 秒降到约 0.15 秒
+- 配乐用 `<audio>` 流式播放：慢网也能很快出声；画面时间轴不等待音频，音频每次开始/恢复时自动对齐到画面进度
 - 屏幕常亮（Wake Lock）：播放期间防止手机自动锁屏
 - 兼容 iOS 15.4 以前的浏览器：`<dialog>` 不可用时名片降级为遮罩层，`:has()` 规则已拆分
