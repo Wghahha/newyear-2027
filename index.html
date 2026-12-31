@@ -61,8 +61,12 @@ html,body{-webkit-tap-highlight-color:transparent;overscroll-behavior:none}
 #authorCard.as-modal[open]{display:flex}
 /* 触屏设备：按钮加高到 44px，拇指更好点 */
 @media(pointer:coarse){button{height:44px}}
+/* 微信内置浏览器提示条（仅微信 UA 显示） */
+#wxTip{position:fixed;top:0;left:0;right:0;z-index:60;padding:calc(6px + env(safe-area-inset-top)) 10px 6px;background:#0b1633e0;color:#ffeac1;font-size:12px;line-height:1.5;letter-spacing:.04em;text-align:center;pointer-events:none}
+#wxTip b{color:#ffd58a}
 </style></head>
 <body>
+<div id="wxTip" hidden>微信内播放不稳定 · 点右上角 <b>···</b> → <b>在浏览器中打开</b> 体验更好</div>
 <div id="boot" role="status" aria-live="polite"><div class="ring"></div><div id="bootText">正在铺开星河…</div><em>2027 · 跨年星盘</em></div>
 <canvas id="view" aria-label="星河流转，跨年时钟化为 2027。烟火向星辰，所愿皆成真。轻触夜空放烟花。"></canvas>
 <nav aria-label="播放控制">
@@ -1068,18 +1072,20 @@ let live=false,paused=false,zeroTime=0,frozen=0,hideTimer,msgTimer,last=-1,liveS
 // Source 01:34.990 is sample zero of the embedded excerpt.
 // The piano at 01:50.990 is exactly +16.000 s. Live playback enters at +6.000 s.
 const HIT=16, LEAD=10, musicButton=$('sound'),gate=$('listen');
-// 配乐改用 <audio> 流式播放：边下边播，慢网也能很快出声；画面时间轴不等音频，音频每次开始/恢复时对齐到画面当前进度
+// 配乐用 <audio> 流式播放、循环播放；画面时间轴不等音频，音频每次开始/恢复时对齐到画面当前进度
+const WECHAT=/MicroMessenger/i.test(navigator.userAgent); // 微信内置浏览器（安卓 X5 / iOS WKWebView 壳）
 let bgm=null,bgmReady=false,audioLive=false,slowTimer=0,unlocked=false,muted=false,broken=false,loaded=false;
-let scheduled=false,started=false,requested=false;
+let scheduled=false,started=false,requested=false,looped=false,lastCt=0;
+if(WECHAT)$('wxTip').hidden=false; // 微信里顶部提示：点右上角用系统浏览器打开更稳
 function audioDur(){return bgm&&isFinite(bgm.duration)&&bgm.duration>0?bgm.duration:0}
 function clearVoice(){
  if(bgm){try{bgm.pause()}catch{}}
  audioLive=false;scheduled=false
 }
 function startAudioAt(offset){
- if(broken||!bgm)return;
+ if(broken||!bgm||offset<0)return;
  const d=audioDur();
- if(d&&(offset<0||offset>=d-.3))return; // 已超出曲长就不放了
+ if(d&&offset>=d)offset%=d; // 已过一轮：循环回开头继续放
  try{if(abs(bgm.currentTime-offset)>.2)bgm.currentTime=offset}catch{}
  const p=bgm.play();if(p&&p.catch)p.catch(()=>{}) // 未解锁/被拒时静默失败，画面照常
 }
@@ -1088,18 +1094,19 @@ function queueLive(){
  const remain=(target-Date.now())/1000;
  if(remain>LEAD+.2)return; // 到 0 点前 10 秒才启动
  if(scheduled&&audioLive)return;
- const pos=HIT-remain;     // 让配乐 16s 处正好落在午夜 0 点
- if(pos>=audioDur()-.3)return;
- scheduled=true;startAudioAt(pos) // 还没出声时每次重试都按当前时间重新定位
+ const d=audioDur();if(!d)return;
+ let pos=(HIT-remain)%d;if(pos<0)pos+=d; // 16s 处正好落在午夜 0 点；过了整轮按循环继续
+ scheduled=true;startAudioAt(pos)
 }
 function runFrom(offset){
  frozen=offset;zeroTime=performance.now()-1000*offset;
+ const d=audioDur();looped=d>0&&offset>=d-.3;lastCt=0; // 首轮之后只用性能时钟，配乐当循环背景声
  if(!live)startAudioAt(offset) // 用户点按 / 重播时与画面同时开始
 }
 function alignAudio(){
  if(broken||!bgm||!bgmReady)return;
  if(live){queueLive();return}
- if(started&&!paused&&!audioLive)startAudioAt(elapsed()) // 配乐晚到：对齐到画面当前进度再加入
+ if(started&&!paused&&!audioLive&&!looped)startAudioAt(elapsed()) // 首轮内：晚到/被暂停后对齐到画面当前进度；进入循环段后不再 seek
 }
 function onAudioReady(){
  if(broken)return;
@@ -1110,9 +1117,16 @@ function onAudioPlaying(){
  if(broken)return;
  if(!live&&started&&!paused){ // 缓冲结束真正出声时，把音轨对到画面当前进度（不从头错位）
   const t=(performance.now()-zeroTime)/1000;
-  if(abs(bgm.currentTime-t)>.2){try{bgm.currentTime=t}catch{}}
+  if(t>=audioDur()-.3)looped=true; // 已进入循环段：不再往回对
+  else if(!looped&&abs(bgm.currentTime-t)>.2){try{bgm.currentTime=t}catch{}}
  }
  audioLive=true
+}
+function resumeIfPaused(){ // 被微信意外暂停（来消息/切聊天/回前台）后尝试续播并对齐
+ if(paused||!started||!requested||live||broken||!bgm||!bgm.paused)return;
+ const go=()=>startAudioAt(elapsed());
+ if(WECHAT&&window.WeixinJSBridge&&WeixinJSBridge.invoke)try{WeixinJSBridge.invoke('getNetworkType',{},go)}catch{go()}
+ else go()
 }
 function updateGate(){
  gate.hidden=broken||muted||requested; // 点过“轻触播放”后不再提示；配乐还没到也不挡画面
@@ -1142,13 +1156,14 @@ function silentFallback(){
 }
 function prepareMusic(){
  try{
-  bgm=new Audio();bgm.preload='auto';bgm.muted=muted;
+  bgm=new Audio();bgm.preload='auto';bgm.muted=muted;bgm.loop=true; // 循环播放
   bgm.addEventListener('loadedmetadata',onAudioReady);
   bgm.addEventListener('canplay',onAudioReady);
   bgm.addEventListener('playing',onAudioPlaying);
   bgm.addEventListener('waiting',()=>{audioLive=false}); // 缓冲中：画面继续走，恢复时再对齐
-  bgm.addEventListener('pause',()=>{audioLive=false});
-  bgm.addEventListener('ended',()=>{audioLive=false});
+  bgm.addEventListener('timeupdate',()=>{const c=bgm.currentTime;if(c+1<lastCt)looped=true;lastCt=c}); // 循环回绕检测
+  bgm.addEventListener('pause',()=>{audioLive=false;if(!paused&&started&&requested&&!live&&!broken)setTimeout(resumeIfPaused,300)}); // 被意外暂停 → 自动续播
+  bgm.addEventListener('ended',()=>{audioLive=false}); // loop 时不触发，留作兜底
   bgm.addEventListener('error',()=>{if(!broken)silentFallback()});
   slowTimer=setTimeout(()=>{if(!loaded)message('网络较慢，配乐还在加载，先静音播放…')},8000); // 只提示，不打断加载
   bgm.src='assets/track.m4a';bgm.load()
@@ -1164,9 +1179,13 @@ function soundToggle(){
 }
 function elapsed(){
  if(!live){
- if(paused||!started)return frozen;
- // 音频在播 → 用音频时钟锁住画面；尚未出声/缓冲/结束 → 用性能时钟接着走
- return audioLive&&bgm?max(frozen,bgm.currentTime):(performance.now()-zeroTime)/1000
+  if(paused||!started)return frozen;
+  // 音频在播且还在首轮 → 用音频时钟锁住画面；未出声 / 缓冲 / 循环回到开头后 → 用性能时钟接着走
+  if(audioLive&&bgm&&!looped){
+   const c=bgm.currentTime;
+   if(c+1<lastCt)looped=true;else{lastCt=c;return max(frozen,c)}
+  }
+  return (performance.now()-zeroTime)/1000
  }
  let t=LEAD+(Date.now()-target)/1000;
  // Only the prologue is condensed for live mode. Each countdown digit lasts one real second.
@@ -1225,6 +1244,7 @@ $('mode').onclick=toggle;$('replay').onclick=restart;$('pause').onclick=pause;$(
 if(!document.fullscreenEnabled||!document.documentElement.requestFullscreen)$('full').hidden=true; // iPhone Safari 无网页全屏 API，直接隐藏按钮
 addEventListener('pointermove',awake);
 addEventListener('pointerdown',e=>{
+ resumeIfPaused();
  if(e.target.tagName==='CANVAS'){
  if(!gate.hidden||!loaded){enableSound();return}
  awake();let t=elapsed();if(t<0||paused)return;
