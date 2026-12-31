@@ -1103,12 +1103,11 @@ function runFrom(offset){
  if(track&&ctx.state==='running'&&offset<track.duration)playAt(ctx.currentTime+.055,offset);
 }
 function updateGate(){
- gate.hidden=broken||muted||!loaded||ctx?.state==='running'||(live&&requested);
+ gate.hidden=broken||muted||ctx?.state==='running'||(live&&requested); // 不再等配乐：音频再慢也不挡画面
  if(!gate.hidden)document.body.classList.add('prompt');
  else document.body.classList.remove('prompt')
 }
 function begin(){
- if(!loaded)return;
  updateGate();
  if(live){queueLive();return}
  if(started&&startAt===null&&!paused&&ctx?.state==='running'&&track&&elapsed()<track.duration)runFrom(elapsed());
@@ -1126,6 +1125,8 @@ function silentFallback(){
  if(started){zeroTime=performance.now()-1000*elapsed();clearVoice()}
  begin();message(location.protocol==='file:'?'本地文件模式读不到配乐，已静音播放（请用在线链接打开）':'音频解码失败，已切换为静音播放')
 }
+// 给异步步骤加超时：配乐下载或解码卡住时按「无配乐」继续，避免整页停在静态画面
+const withTimeout=(p,ms,msg)=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(Error(msg)),ms))]);
 async function prepareMusic(){
  try{
  const AudioEngine=window.AudioContext||window.webkitAudioContext;
@@ -1138,9 +1139,9 @@ async function prepareMusic(){
  }
  });
  // 配乐外置为 assets/track.mp3：与 HTML 分开下载、可被浏览器缓存，也不拖慢首屏
- const res=await fetch('assets/track.mp3');
+ const res=await withTimeout(fetch('assets/track.mp3'),7000,'音频下载超时');
  if(!res.ok)throw Error('音频 HTTP '+res.status);
- track=await ctx.decodeAudioData(await res.arrayBuffer());
+ track=await withTimeout(ctx.decodeAudioData(await withTimeout(res.arrayBuffer(),8000,'音频读取超时')),9000,'音频解码超时');
  loaded=true;begin()
  }catch(err){console.warn(err);silentFallback()}
 }
@@ -1242,7 +1243,7 @@ async function boot(){
   label.textContent='校准时间…';await tick();resize();usedW=innerWidth;usedH=innerHeight;draw(0);
  }catch(err){console.warn(err)}
  b.classList.add('gone');setTimeout(()=>b.remove(),700);
- prepareMusic();requestAnimationFrame(frame)
+ prepareMusic();begin();requestAnimationFrame(frame)
 }
 boot();
 </script>
