@@ -940,7 +940,7 @@ function waiting(t,seconds){
  let fs=min(U*.058,H*.053);
  c.font=fs*.52+'px "STSong","SimSun",serif';c.fillText('距 离  2 0 2 7  还 有',W*.5,.596*H);
  let left=Math.ceil(seconds),days=floor(left/86400),time=[floor(left/3600)%24,floor(left/60)%60,left%60].map(v=>String(v).padStart(2,'0')).join(' : ');
- c.font=fs+'px Georgia,"Times New Roman",serif';c.fillText((days?days+' 天  ':'')+time,W*.5,.659*H);
+ c.font=fs+'px "Times New Roman","Liberation Serif","Noto Serif",serif';c.fillText((days?days+' 天  ':'')+time,W*.5,.659*H); // 等高数字：Georgia 的 0/1/2 偏矮、3/4/5/7/9 下沉，倒计时会高低不齐
  c.font=min(U*.023,H*.02)+'px "Microsoft YaHei",sans-serif';c.fillStyle='#cad5ea';c.fillText('本地时间  12 月 31 日  23:59:50  自动开场',W*.5,.709*H);c.restore()
 }
 // A whirl of three filaments. The outer strands pass closer to the lens than the core.
