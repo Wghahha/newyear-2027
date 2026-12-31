@@ -24,7 +24,8 @@ https://wghahha.github.io/newyear-2027/
 
 ## 本地预览
 
-配乐通过 `fetch` 加载，直接双击 `index.html`（file://）只能静音播放；请起一个本地 HTTP 服务：
+双击 `index.html` 即可试听（配乐用 `<audio>` 直接读同目录的 `assets/track.m4a`，file:// 也能出声）。
+若要模拟线上环境，或给同一 Wi-Fi 下的手机看，起个本地 HTTP 服务：
 
 ```bash
 python -m http.server 8000
