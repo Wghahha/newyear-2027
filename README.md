@@ -11,7 +11,7 @@ https://wghahha.github.io/newyear-2027/
 | 文件 | 说明 |
 | --- | --- |
 | `index.html` | 主页面（约 68 KB，含全部代码与样式） |
-| `assets/track.mp3` | 配乐（首屏绘制完成后才异步加载，可被浏览器缓存） |
+| `assets/track.m4a` | 配乐（AAC 64kbps，约 700 KB；与初始化并行异步加载，就绪后自动对齐接入） |
 | `assets/author-card.webp` | 作者抖音名片（无损 WebP，约 47 KB） |
 | `assets/author-card.png` | 名片 PNG 兜底（极老浏览器不支持 WebP 时使用） |
 

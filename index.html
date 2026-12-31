@@ -1139,7 +1139,7 @@ async function prepareMusic(){
  });
  // 配乐外置为 assets/track.mp3：与 HTML 分开下载、可被浏览器缓存，也不拖慢首屏
  const slow=setTimeout(()=>{if(!loaded)message('网络较慢，配乐还在加载，先静音播放…')},8000); // 只提示，不打断加载
- const res=await fetch('assets/track.mp3');
+ const res=await fetch('assets/track.m4a');
  if(!res.ok)throw Error('音频 HTTP '+res.status);
  track=await ctx.decodeAudioData(await res.arrayBuffer());
  clearTimeout(slow);
@@ -1238,13 +1238,14 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden){
 // 分步启动：每完成一步就还给浏览器一次绘制机会，让启动页文字能刷新，避免手机长时间黑屏
 async function boot(){
  const tick=()=>new Promise(r=>requestAnimationFrame(()=>setTimeout(r,0))),label=$('bootText'),b=$('boot');
+ prepareMusic(); // 配乐下载/解码与启动初始化并行：越早开始，网络慢时越早能听到
  try{
   await tick();script();
   label.textContent='点亮星盘…';await tick();composeYear();
   label.textContent='校准时间…';await tick();resize();usedW=innerWidth;usedH=innerHeight;draw(0);
  }catch(err){console.warn(err)}
  b.classList.add('gone');setTimeout(()=>b.remove(),700);
- prepareMusic();begin();requestAnimationFrame(frame)
+ begin();requestAnimationFrame(frame)
 }
 boot();
 </script>
